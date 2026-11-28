@@ -1,0 +1,23 @@
+# Ambiente Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Configurações locais e credenciais
+.env
+
+# Planilhas com dados de clientes/cotas (não versionar)
+planilhas/*.xlsx
+planilhas/*.xlsm
+*.xlsx
+*.xlsm
+~$*
+
+# PDFs gerados
+*.pdf
+
+# Sistema
+.DS_Store
+Thumbs.db
+.streamlit/secrets.toml
