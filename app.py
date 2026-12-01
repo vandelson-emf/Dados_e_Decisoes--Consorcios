@@ -327,7 +327,7 @@ with aba_comp:
             st.info("Nenhuma carta ou junção atende a esses critérios. Experimente aumentar a "
                     "entrada, a folga de crédito ou o número máximo de cartas.")
         else:
-            res["excedente"] = res["credito"] - p["credito_desejado"]
+            res["excedente"] = res["credito"] - p["credito_desejado"] # type: ignore
             n1 = int((res["n_cartas"] == 1).sum())
             st.success(f"{len(res)} opções encontradas — {n1} com carta única e "
                        f"{len(res) - n1} com junção de cartas. Clique numa linha para ver as cartas.")
@@ -438,7 +438,7 @@ with aba_prop:
                     contato=contato.strip(), opcoes_entrada=opcoes, mostrar_codigo=mostrar_codigo,
                     mostrar_saldo=mostrar_saldo, mostrar_transferencia=mostrar_transf,
                     mostrar_total=mostrar_total, validade_dias=int(validade), observacoes=obs,
-                    logo=LOGO, referencia=origem,
+                    logo=LOGO, referencia=origem, # type: ignore
                 )
                 try:
                     pdf = gerar_pdf(sel_df, dados_pdf)
