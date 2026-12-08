@@ -153,7 +153,7 @@ def grupos_proposta() -> list[tuple[str, list]]:
 with st.sidebar:
     st.header("Filtros")
     st.caption("Valem para a aba 📋 Cartas disponíveis.")
-    op_entrada = st.radio("Opção de entrada exibida", [3, 4, 5], horizontal=True,
+    op_entrada = st.radio("Opção de entrada exibida", [3, 4, 5], index=2, horizontal=True,
                           format_func=lambda n: f"{n}%")
     col_ent, col_pct = f"entrada_{op_entrada}", f"pct_entrada_{op_entrada}"
 

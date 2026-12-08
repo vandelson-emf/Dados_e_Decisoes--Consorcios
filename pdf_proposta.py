@@ -44,7 +44,7 @@ class DadosProposta:
     cliente: str = ""
     consultor: str = "Dados e Decisões"
     contato: str = ""
-    opcoes_entrada: list[int] = field(default_factory=lambda: [3])  # 3, 4 e/ou 5
+    opcoes_entrada: list[int] = field(default_factory=lambda: [5])  # 3, 4 e/ou 5
     mostrar_codigo: bool = False
     mostrar_saldo: bool = True
     mostrar_transferencia: bool = True
