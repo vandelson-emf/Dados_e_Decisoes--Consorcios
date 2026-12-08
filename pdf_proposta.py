@@ -65,8 +65,17 @@ def _rodape(canvas, doc, texto):
     canvas.restoreState()
 
 
-def gerar_pdf(cartas: pd.DataFrame, p: DadosProposta) -> bytes:
-    if cartas.empty:
+Grupo = tuple[str, pd.DataFrame]  # (título da opção, cartas da opção)
+
+
+def gerar_pdf(cartas: pd.DataFrame | list[Grupo], p: DadosProposta) -> bytes:
+    """Gera o PDF. 'cartas' pode ser um DataFrame (uma tabela única) ou uma lista de
+    (título, DataFrame), uma por opção — cada opção sai em tabela própria, com seu total."""
+    if isinstance(cartas, pd.DataFrame):
+        grupos = [("", cartas)]
+    else:
+        grupos = [(t, g) for t, g in cartas if not g.empty]
+    if not grupos or all(g.empty for _, g in grupos):
         raise ValueError("Nenhuma carta selecionada.")
 
     buf = BytesIO()
@@ -81,6 +90,9 @@ def gerar_pdf(cartas: pd.DataFrame, p: DadosProposta) -> bytes:
                               alignment=0, spaceAfter=2)
     s_sub = ParagraphStyle("s", parent=est["Normal"], textColor=CINZA, fontSize=9)
     s_txt = ParagraphStyle("x", parent=est["Normal"], fontSize=9, leading=12)
+    s_grupo = ParagraphStyle("g", parent=est["Heading3"], textColor=AZUL, fontSize=11,
+                             fontName="Helvetica-Bold",
+                             spaceBefore=0, spaceAfter=3)
     s_cel = ParagraphStyle("c", parent=est["Normal"], fontSize=7.5, leading=9)
     s_cab = ParagraphStyle("h", parent=s_cel, textColor=colors.white, fontName="Helvetica-Bold")
     s_cab_r = ParagraphStyle("hr", parent=s_cab, alignment=TA_RIGHT)
@@ -106,16 +118,21 @@ def gerar_pdf(cartas: pd.DataFrame, p: DadosProposta) -> bytes:
         els.extend(titulo)
     els.append(Spacer(1, 4 * mm))
 
+    n_cartas = len(set().union(*(set(g.index) for _, g in grupos)))
     info = []
     if p.cliente:
         info.append(f"<b>Cliente:</b> {p.cliente}")
     info.append(f"<b>Consultor:</b> {p.consultor}" + (f" &nbsp;|&nbsp; {p.contato}" if p.contato else ""))
-    info.append(f"<b>Cartas apresentadas:</b> {len(cartas)}")
+    if len(grupos) > 1:
+        info.append(f"<b>Opções apresentadas:</b> {len(grupos)} &nbsp;|&nbsp; "
+                    f"<b>Cartas:</b> {n_cartas}")
+    else:
+        info.append(f"<b>Cartas apresentadas:</b> {n_cartas}")
     for linha in info:
         els.append(Paragraph(linha, s_txt))
     els.append(Spacer(1, 4 * mm))
 
-    # ---- Tabela
+    # ---- Colunas (iguais para todas as opções)
     larga = len(p.opcoes_entrada) > 1 or p.mostrar_codigo
     colunas = [("Nº", "n", 9, "c")]
     if p.mostrar_codigo:
@@ -137,7 +154,7 @@ def gerar_pdf(cartas: pd.DataFrame, p: DadosProposta) -> bytes:
     soma = sum(c[2] for c in colunas)
     larguras = [largura_util * c[2] / soma for c in colunas]
 
-    def celula(chave, linha, i):
+    def celula(chave, linha):
         if chave == "n":  # nº da linha na planilha base (identifica a cota)
             return str(int(linha["Linha"]))
         if chave == "transferencia":
@@ -152,56 +169,70 @@ def gerar_pdf(cartas: pd.DataFrame, p: DadosProposta) -> bytes:
             return brl(v)
         return "" if v is None or (not isinstance(v, str) and pd.isna(v)) else str(v)
 
-    dados = [[Paragraph(c[0], s_cab_r if c[3] == "r" else s_cab) for c in colunas]]
-    ordenadas = cartas.sort_values(["segmento", "credito"])
-    for i, (_, linha) in enumerate(ordenadas.iterrows(), start=1):
-        dados.append([celula(c[1], linha, i) for c in colunas])
+    def montar_tabela(cartas_g: pd.DataFrame) -> Table:
+        dados = [[Paragraph(c[0], s_cab_r if c[3] == "r" else s_cab) for c in colunas]]
+        ordenadas = cartas_g.sort_values(["segmento", "credito"])
+        for _, linha in ordenadas.iterrows():
+            dados.append([celula(c[1], linha) for c in colunas])
 
-    estilo = [
-        ("BACKGROUND", (0, 0), (-1, 0), AZUL),
-        ("FONTNAME", (0, 1), (-1, -1), "Helvetica"),
-        ("FONTSIZE", (0, 1), (-1, -1), 7.5),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, AZUL_CLARO]),
-        ("LINEBELOW", (0, 0), (-1, -1), 0.25, colors.HexColor("#C9D3DD")),
-        ("TOPPADDING", (0, 0), (-1, -1), 3),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-    ]
-    for j, c in enumerate(colunas):
-        if c[3] == "r":
-            estilo.append(("ALIGN", (j, 1), (j, -1), "RIGHT"))
-        elif c[3] == "c":
-            estilo.append(("ALIGN", (j, 1), (j, -1), "CENTER"))
-
-    if p.mostrar_total and len(cartas) > 1:
-        total = ["Total"] + [""] * (len(colunas) - 1)
+        estilo = [
+            ("BACKGROUND", (0, 0), (-1, 0), AZUL),
+            ("FONTNAME", (0, 1), (-1, -1), "Helvetica"),
+            ("FONTSIZE", (0, 1), (-1, -1), 7.5),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, AZUL_CLARO]),
+            ("LINEBELOW", (0, 0), (-1, -1), 0.25, colors.HexColor("#C9D3DD")),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ]
         for j, c in enumerate(colunas):
-            if c[1] in ("credito", "parcela", "saldo_devedor") or c[1].startswith("entrada_"):
-                total[j] = brl(ordenadas[c[1]].sum())
-            elif c[1] == "transferencia":
-                vals = ordenadas["transferencia_valor"]
-                total[j] = brl(vals.sum()) + ("*" if vals.isna().any() else "")
-            elif c[1].startswith("pct_entrada_"):
-                n = c[1].rsplit("_", 1)[1]
-                total[j] = pct(ordenadas[f"entrada_{n}"].sum() / ordenadas["credito"].sum())
-        dados.append(total)
-        estilo += [("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
-                   ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#D5DFEA")),
-                   ("LINEABOVE", (0, -1), (-1, -1), 0.8, AZUL)]
+            if c[3] == "r":
+                estilo.append(("ALIGN", (j, 1), (j, -1), "RIGHT"))
+            elif c[3] == "c":
+                estilo.append(("ALIGN", (j, 1), (j, -1), "CENTER"))
 
-    tabela = Table(dados, colWidths=larguras, repeatRows=1)
-    tabela.setStyle(TableStyle(estilo))
-    els.append(tabela)
-    els.append(Spacer(1, 5 * mm))
+        if p.mostrar_total and len(ordenadas) > 1:
+            total = ["Total"] + [""] * (len(colunas) - 1)
+            for j, c in enumerate(colunas):
+                if c[1] in ("credito", "parcela", "saldo_devedor") or c[1].startswith("entrada_"):
+                    total[j] = brl(ordenadas[c[1]].sum())
+                elif c[1] == "transferencia":
+                    vals = ordenadas["transferencia_valor"]
+                    total[j] = brl(vals.sum()) + ("*" if vals.isna().any() else "")
+                elif c[1].startswith("pct_entrada_"):
+                    n = c[1].rsplit("_", 1)[1]
+                    total[j] = pct(ordenadas[f"entrada_{n}"].sum() / ordenadas["credito"].sum())
+            dados.append(total)
+            estilo += [("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+                       ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#D5DFEA")),
+                       ("LINEABOVE", (0, -1), (-1, -1), 0.8, AZUL)]
+
+        tabela = Table(dados, colWidths=larguras, repeatRows=1)
+        tabela.setStyle(TableStyle(estilo))
+        return tabela
+
+    # ---- Uma tabela por opção
+    for titulo_g, cartas_g in grupos:
+        bloco = []
+        if titulo_g:
+            bloco.append(Paragraph(titulo_g, s_grupo))
+        bloco.append(montar_tabela(cartas_g))
+        els.append(KeepTogether(bloco))  # título não fica sozinho no fim da página
+        els.append(Spacer(1, 6 * mm))
+
+    tem_total = p.mostrar_total and any(len(g) > 1 for _, g in grupos)
+    transf_na = any(len(g) > 1 and g["transferencia_valor"].isna().any() for _, g in grupos)
 
     # ---- Observações
     notas = []
     if p.observacoes.strip():
         notas.append(Paragraph("<b>Observações:</b> " + p.observacoes.strip().replace("\n", "<br/>"), s_txt))
-    if p.mostrar_total and len(cartas) > 1:
-        notas.append(Paragraph("A linha <b>Total</b> soma os valores das cartas apresentadas "
-                               "(útil em caso de junção de cartas).", s_sub))
-        if p.mostrar_transferencia and ordenadas["transferencia_valor"].isna().any():
+    if tem_total:
+        notas.append(Paragraph(
+            "A linha <b>Total</b> soma os valores das cartas " +
+            ("de cada opção" if len(grupos) > 1 else "apresentadas") +
+            " (útil em caso de junção de cartas).", s_sub))
+        if p.mostrar_transferencia and transf_na:
             notas.append(Paragraph("* O total de transferência não inclui as cartas com taxa a consultar.", s_sub))
     notas.append(Spacer(1, 2 * mm))
     notas.append(Paragraph(

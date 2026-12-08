@@ -47,11 +47,15 @@ st.set_page_config(page_title="Cartas Contempladas", page_icon="📄", layout="w
 # --------------------------------------------------------------------------- #
 # Estado da sessão
 #   sel    -> conjunto de IDs (linha do Excel) das cartas escolhidas
+#   grupos -> lista de opções (listas de IDs) adicionadas pela aba Composição;
+#             cada uma sai em tabela própria no PDF. Cartas em `sel` que não estão
+#             em nenhuma opção formam o bloco "Outras cartas selecionadas".
 #   versao -> muda quando a seleção é alterada por botões, para "zerar" as
 #             marcações guardadas internamente pelas tabelas editáveis
 # --------------------------------------------------------------------------- #
 ss = st.session_state
 ss.setdefault("sel", set())
+ss.setdefault("grupos", [])
 ss.setdefault("versao", 0)
 ss.setdefault("origem", None)
 
@@ -124,8 +128,24 @@ if df is None:
 if ss.origem != origem:
     ss.origem = origem
     ss.sel = set()
+    ss.grupos = []
     _bump()
 ss.sel &= set(df.index)
+# Opções perdem as cartas que saíram da seleção; opções vazias somem
+ss.grupos = [g for g in ([i for i in g if i in ss.sel] for g in ss.grupos) if g]
+
+
+def grupos_proposta() -> list[tuple[str, list]]:
+    """[(título, IDs)] de cada bloco da proposta, na ordem em que vão para o PDF."""
+    out = []
+    for k, ids in enumerate(ss.grupos, start=1):
+        adms = df.loc[ids, "administradora"].dropna().unique()
+        out.append((f"Opção {k}" + (f" — {adms[0]}" if len(adms) == 1 else ""), ids))
+    em_grupo = {i for g in ss.grupos for i in g}
+    avulsas = [i for i in sorted(ss.sel) if i not in em_grupo]
+    if avulsas:
+        out.append(("Outras cartas selecionadas" if ss.grupos else "", avulsas))
+    return out
 
 # --------------------------------------------------------------------------- #
 # Barra lateral: filtros
@@ -234,6 +254,7 @@ def desmarcar_filtrados():
 
 def limpar_tudo():
     ss.sel = set()
+    ss.grupos = []
     _bump()
 
 
@@ -274,9 +295,28 @@ def buscar_composicoes(_df, origem_, params: tuple) -> pd.DataFrame:
 
 
 def adicionar_opcao(ids, substituir=False):
-    ss.sel = set(ids) if substituir else (ss.sel | set(ids))
-    ss.msg_comp = ("Proposta substituída pelas cartas" if substituir else "Adicionadas à proposta as cartas") \
-        + f" das linhas {', '.join(map(str, ids))}. Veja a aba 📄 Proposta (PDF)."
+    ids = list(ids)
+    linhas = ", ".join(map(str, ids))
+    if substituir:
+        ss.sel = set(ids)
+        ss.grupos = [ids]
+        ss.msg_comp = f"Proposta substituída pelas cartas das linhas {linhas}."
+    else:
+        ss.sel |= set(ids)
+        ja = next((k for k, g in enumerate(ss.grupos, 1) if set(g) == set(ids)), None)
+        if ja:
+            ss.msg_comp = f"Essas cartas já estão na proposta como Opção {ja}."
+        else:
+            ss.grupos.append(ids)
+            ss.msg_comp = f"Cartas das linhas {linhas} adicionadas como Opção {len(ss.grupos)}."
+    ss.msg_comp += " Veja a aba 📄 Proposta (PDF)."
+    _bump()
+
+
+def remover_grupo(k):
+    g = ss.grupos.pop(k)
+    restantes = {i for outro in ss.grupos for i in outro}
+    ss.sel -= {i for i in g if i not in restantes}
     _bump()
 
 
@@ -386,25 +426,53 @@ with aba_comp:
 # ABA 3 — Proposta (cartas selecionadas + PDF)
 # =========================================================================== #
 with aba_prop:
-    st.subheader(f"Cartas selecionadas ({len(sel_df)})")
+    grupos = grupos_proposta()
+    titulo_sel = f"Cartas selecionadas ({len(sel_df)})"
+    if len(grupos) > 1:
+        titulo_sel += f" em {len(grupos)} blocos"
+    st.subheader(titulo_sel)
     if sel_df.empty:
         st.info("Marque cartas na aba 📋 Cartas disponíveis ou adicione uma opção na aba "
                 "🧩 Composição de cartas.")
     else:
-        ver = sel_df[COLS_TABELA].copy().sort_values(["segmento", "credito"])
-        ver.insert(0, "Manter", True)
+        st.caption("Cada opção adicionada pela aba 🧩 Composição sai em tabela própria no PDF. "
+                   "Cartas marcadas na aba 📋 vão juntas no bloco \"Outras cartas selecionadas\".")
         cfg_sel = dict(CONFIG_COLS)
         cfg_sel["Manter"] = st.column_config.CheckboxColumn("Manter", width="small",
                                                             help="Desmarque para retirar da proposta")
         cfg_sel.pop("Selecionar")
-        editado_sel = st.data_editor(
-            ver, key=f"sel_{ss.versao}_{hash(tuple(ver.index))}", hide_index=True,
-            width="stretch", column_config=cfg_sel,
-            disabled=[c for c in ver.columns if c != "Manter"],
-        )
-        removidos = set(editado_sel.index[~editado_sel["Manter"].astype(bool)])
-        if removidos:
-            ss.sel -= removidos
+        tirar_de_grupo, tirar_avulsas = {}, set()
+        for k, (tit, ids) in enumerate(grupos):
+            eh_grupo = k < len(ss.grupos)
+            with st.container(border=True):
+                h1, h2 = st.columns([4, 1])
+                bloco = df.loc[ids]
+                h1.markdown(f"**{tit or 'Cartas selecionadas'}** — {len(ids)} carta(s) • "
+                            f"crédito {brl(bloco['credito'].sum())} • "
+                            f"entrada ({op_entrada}%) {brl(bloco[col_ent].sum())}")
+                if eh_grupo:
+                    h2.button("🗑️ Remover opção", key=f"rm_g_{ss.versao}_{k}", width="stretch",
+                              on_click=remover_grupo, args=(k,))
+                ver = bloco[COLS_TABELA].copy().sort_values(["segmento", "credito"])
+                ver.insert(0, "Manter", True)
+                editado_sel = st.data_editor(
+                    ver, key=f"sel_{ss.versao}_{k}_{hash(tuple(ver.index))}", hide_index=True,
+                    width="stretch", column_config=cfg_sel,
+                    disabled=[c for c in ver.columns if c != "Manter"],
+                )
+                fora = set(editado_sel.index[~editado_sel["Manter"].astype(bool)])
+                if fora:
+                    if eh_grupo:
+                        tirar_de_grupo[k] = fora
+                    else:
+                        tirar_avulsas |= fora
+        if tirar_de_grupo or tirar_avulsas:
+            for k, fora in tirar_de_grupo.items():
+                ss.grupos[k] = [i for i in ss.grupos[k] if i not in fora]
+            restantes = {i for g in ss.grupos for i in g}
+            ss.sel -= tirar_avulsas | {i for f in tirar_de_grupo.values() for i in f
+                                       if i not in restantes}
+            ss.grupos = [g for g in ss.grupos if g]
             _bump()
             st.rerun()
         st.button("🗑️ Limpar seleção", on_click=limpar_tudo, key="limpar_prop")
@@ -441,7 +509,7 @@ with aba_prop:
                     logo=LOGO, referencia=origem, # type: ignore
                 )
                 try:
-                    pdf = gerar_pdf(sel_df, dados_pdf)
+                    pdf = gerar_pdf([(t, df.loc[ids]) for t, ids in grupos], dados_pdf)
                     slug = re.sub(r"[^\w\-]+", "_", cliente.strip(), flags=re.UNICODE).strip("_") or "cliente"
                     st.download_button(
                         "📥 Baixar PDF da proposta", data=pdf, mime="application/pdf", type="primary",
