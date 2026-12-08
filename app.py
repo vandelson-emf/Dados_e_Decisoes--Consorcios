@@ -330,7 +330,7 @@ with aba_comp:
                             sorted(df.loc[df["segmento"] == seg_c, "administradora"].unique()),
                             placeholder="Todas", key="adm_c")
     with st.form("form_comp"):
-        c2, c3 = st.columns(2)
+        c3, c2 = st.columns(2)  # crédito à esquerda, entrada à direita
         ent_c = c2.number_input("Entrada disponível (R$)", min_value=0.0, step=5_000.0,
                                 format="%.2f", value=float(ss.get("ent_c_ult", 0.0)))
         cred_c = c3.number_input("Crédito desejado (R$)", min_value=0.0, step=10_000.0,
