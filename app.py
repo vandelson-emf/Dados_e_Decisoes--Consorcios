@@ -348,7 +348,7 @@ with aba_comp:
 
     if buscar:
         if ent_c <= 0 or cred_c <= 0:
-            st.warning("Informe a entrada disponível e o crédito desejado.")
+            st.warning("Informe o crédito desejado e a entrada disponível.")
         else:
             ss.ent_c_ult, ss.cred_c_ult = ent_c, cred_c
             ss.comp_params = (
