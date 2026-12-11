@@ -39,6 +39,15 @@ def pct(v) -> str:
     return f"{float(v) * 100:.1f}%".replace(".", ",")
 
 
+def transferencia(valores) -> str:
+    """Texto da transferência de uma carta ou da soma de várias. Valor ausente nunca vira
+    R$ 0,00 (o cliente poderia achar que não há custo): sai "A confirmar"."""
+    v = pd.Series(valores, dtype=float)
+    if v.isna().all():
+        return "A confirmar"
+    return brl(v.sum()) + (" + a confirmar" if v.isna().any() else "")
+
+
 @dataclass
 class DadosProposta:
     cliente: str = ""
@@ -147,8 +156,7 @@ def gerar_pdf(cartas: pd.DataFrame | list[Grupo], p: DadosProposta) -> bytes:
 
     def celula(chave, linha):
         if chave == "transferencia":
-            v = linha.get("transferencia_valor")
-            return brl(v) if pd.notna(v) else str(linha.get("transferencia_texto") or "A consultar")
+            return transferencia([linha.get("transferencia_valor")])
         v = linha.get(chave)
         if chave == "pct_entrada":
             return pct(v)
@@ -186,8 +194,7 @@ def gerar_pdf(cartas: pd.DataFrame | list[Grupo], p: DadosProposta) -> bytes:
                 if c[1] in ("credito", "entrada", "parcela", "saldo_devedor"):
                     total[j] = brl(ordenadas[c[1]].sum())
                 elif c[1] == "transferencia":
-                    vals = ordenadas["transferencia_valor"]
-                    total[j] = brl(vals.sum()) + ("*" if vals.isna().any() else "")
+                    total[j] = transferencia(ordenadas["transferencia_valor"])
                 elif c[1] == "pct_entrada":
                     total[j] = pct(ordenadas["entrada"].sum() / ordenadas["credito"].sum())
             dados.append(total)
@@ -209,7 +216,6 @@ def gerar_pdf(cartas: pd.DataFrame | list[Grupo], p: DadosProposta) -> bytes:
         els.append(Spacer(1, 6 * mm))
 
     tem_total = p.mostrar_total and any(len(g) > 1 for _, g in grupos)
-    transf_na = any(len(g) > 1 and g["transferencia_valor"].isna().any() for _, g in grupos)
 
     # ---- Observações
     notas = []
@@ -220,8 +226,6 @@ def gerar_pdf(cartas: pd.DataFrame | list[Grupo], p: DadosProposta) -> bytes:
             "A linha <b>Total</b> soma os valores das cartas " +
             ("de cada opção" if len(grupos) > 1 else "apresentadas") +
             " (útil em caso de junção de cartas).", s_sub))
-        if p.mostrar_transferencia and transf_na:
-            notas.append(Paragraph("* O total de transferência não inclui as cartas com taxa a consultar.", s_sub))
     notas.append(Spacer(1, 2 * mm))
     notas.append(Paragraph(
         "Valores sujeitos a confirmação junto à administradora e à disponibilidade da carta no "

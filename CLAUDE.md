@@ -32,10 +32,10 @@ Four flat modules, no packages:
 - **The most recent spreadsheet is picked by the file's OS creation date** (`st_birthtime`, or `st_ctime` on Windows), *not* by name or mtime. This is deliberate; see the module docstring. `~$` temp files and hidden files are skipped.
 - The header row is detected automatically in the first 20 rows. Column names are matched after accent removal and uppercasing, via the `COLUNAS` alias map; `OBRIGATORIAS` must be present.
 - Current spreadsheet format (since Dec/2026): `Código | Seg. | Admin. | Crédito | Entrada | % Entrada | Prazo | Parcela | S. Devedor | Transf.`. There is a **single** down payment (`Entrada`), already priced at the standard commission. Older files with `Entrada 3%/4%/5%` columns are no longer supported.
-- Internal columns: `codigo, prefixo, segmento, administradora, credito, entrada, pct_entrada, prazo (Int64), parcela, saldo_devedor, transferencia_valor (float), transferencia_texto, codigo_repetido`.
+- Internal columns: `codigo, prefixo, segmento, administradora, credito, entrada, pct_entrada, prazo (Int64), parcela, saldo_devedor, transferencia_valor (float), codigo_repetido`.
 - `% Entrada` comes in percentage points (46.91). If the column's median is > 1.5, it's divided by 100.
 - `codigo` is (almost) unique per card, e.g. `WB-201490`. `prefixo` is the part before the hyphen (`WB`, `CV`, `FG`, `LM`, `CD`); it's treated as the supplier and is what defines which cards can be combined.
-- `TRANSFERENCIA` mixes numbers and text such as "CONSULTAR". It's split into `transferencia_valor` + `transferencia_texto` because mixed types break pyarrow/Streamlit. NaN `transferencia_valor` means "a consultar".
+- `TRANSFERENCIA` mixes numbers and text such as "CONSULTAR". Only the number is kept in `transferencia_valor`; text becomes NaN. **A missing transfer fee must never be shown as R$ 0,00** (the client could think there is no cost): always format it with `pdf_proposta.transferencia(valores)`, which returns "A confirmar", "R$ x" or "R$ x + a confirmar" (for a partial sum). In the app it's precomputed as the display column `transferencia_exib`.
 - **Cards are identified by `codigo`** (the spreadsheet's Código), which is a required column and is always shown exactly as in the spreadsheet. The Excel row number is **not** used anywhere.
 - The DataFrame index (`id`) is an internal key that is never displayed. It's the Código itself, or `Código|Administradora` when the code repeats (this happens across administradoras). If it still collides (same code in the same administradora), `#2`, `#3`… are appended and the card is flagged in `codigo_repetido`, which the sidebar shows in a warning. Anything shown to the user must come from `df["codigo"]`, never from the index or from `ids`.
 - Percentages are stored as fractions (0.4691, not 46.91). `_numero` parses Brazilian formats (`R$ 1.234,56`, `45%`).
@@ -43,7 +43,7 @@ Four flat modules, no packages:
 
 ### Composition search (`composicao.compor_cartas`)
 - Combinations only use cards from the **same administradora and the same non-empty `prefixo`**. Cards without a prefix appear only as single options.
-- Constraints: sum of credit in `[desejado, desejado × (1 + folga)]`; sum of `entrada` ≤ `entrada_max`.
+- Constraints: sum of credit in `[desejado, desejado × (1 + folga)]`; sum of `entrada` ≤ `entrada_max × (1 + folga_entrada)`. `folga_entrada` defaults to 0, so the down payment is a hard ceiling unless the user sets a tolerance. When it's > 0, the results show an "Acima da entrada" column.
 - Performance guards: only the `pool=60` cards with the lowest % entrada per group are combined, the recursion stops after `TETO=200_000` steps per group, at most `por_grupo=5` results are kept per group (heap), and at most `limite=100` overall. The UI caps `max_cartas` at 4.
 - `CRITERIOS` maps the UI labels to sort keys. Lower is better, with ties broken by % entrada, then number of cards, then parcela.
 - Returns one row per option, with `prefixo`, `codigos` (the cards' codes), `ids` (tuple of card IDs) and aggregated metrics (`custo_credito` = (entrada + saldo + transferência) / crédito).

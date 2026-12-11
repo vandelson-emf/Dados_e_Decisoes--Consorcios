@@ -21,7 +21,7 @@ import streamlit as st
 
 from composicao import CRITERIOS, compor_cartas
 from dados import listar_planilhas, ler_planilha
-from pdf_proposta import DadosProposta, brl, gerar_pdf
+from pdf_proposta import DadosProposta, brl, gerar_pdf, transferencia
 
 BASE = Path(__file__).resolve().parent
 try:  # .env é opcional
@@ -125,6 +125,9 @@ if df is None:
     st.stop()
 
 # Mesmo código na mesma administradora: as cartas são distintas, mas o código não as diferencia
+# Texto exibido da transferência: valor ausente = "A confirmar" (nunca R$ 0,00)
+df["transferencia_exib"] = df["transferencia_valor"].map(lambda v: transferencia([v]))
+
 repetidos = sorted(df.loc[df["codigo_repetido"], "codigo"].unique())
 if repetidos:
     st.sidebar.warning(f"Código(s) repetido(s) na mesma administradora: {', '.join(repetidos)}. "
@@ -215,7 +218,7 @@ m3.metric("Crédito selecionado", brl(sel_df["credito"].sum()) if len(sel_df) el
 m4.metric("Entrada selecionada", brl(sel_df["entrada"].sum()) if len(sel_df) else "-")
 
 COLS_TABELA = ["codigo", "segmento", "administradora", "credito", "entrada", "pct_entrada",
-               "prazo", "parcela", "saldo_devedor", "transferencia_valor"]
+               "prazo", "parcela", "saldo_devedor", "transferencia_exib"]
 CONFIG_COLS = {
     "Selecionar": st.column_config.CheckboxColumn("✔", width="small"),
     "codigo": st.column_config.TextColumn("Código", help="Identifica a carta"),
@@ -227,8 +230,7 @@ CONFIG_COLS = {
     "prazo": st.column_config.NumberColumn("Prazo", format="%d"),
     "parcela": st.column_config.NumberColumn("Parcela", format="R$ %.2f"),
     "saldo_devedor": st.column_config.NumberColumn("Saldo devedor", format="R$ %.2f"),
-    "transferencia_valor": st.column_config.NumberColumn("Transferência", format="R$ %.2f",
-                                                         help="Vazio = a consultar"),
+    "transferencia_exib": st.column_config.TextColumn("Transferência"),
 }
 
 # Rótulos fixos: se o texto da aba mudar, o Streamlit volta para a primeira aba.
@@ -336,10 +338,14 @@ with aba_comp:
                                 format="%.2f", value=float(ss.get("ent_c_ult", 0.0)))
         cred_c = c3.number_input("Crédito desejado (R$)", min_value=0.0, step=10_000.0,
                                  format="%.2f", value=float(ss.get("cred_c_ult", 0.0)))
-        c5, c6, c7 = st.columns(3)
+        c5, c4, c6, c7 = st.columns(4)
         folga_c = c5.number_input("Crédito a mais aceito (%)", min_value=0, max_value=100,
                                   value=10, step=5,
                                   help="Ex.: 10% → aceita somas entre o valor desejado e 10% acima.")
+        folga_e = c4.number_input("Entrada a mais aceita (%)", min_value=0, max_value=100,
+                                  value=0, step=5,
+                                  help="Ex.: 5% → aceita entradas até 5% acima da entrada disponível. "
+                                       "0% = não ultrapassa a entrada disponível.")
         max_c = c6.slider("Máx. de cartas na junção", 1, 4, 3,
                           help="Mais cartas = mais opções, porém busca mais demorada.")
         crit_c = c7.selectbox("Ordenar por", list(CRITERIOS))
@@ -353,7 +359,8 @@ with aba_comp:
             ss.comp_params = (
                 ("segmento", seg_c), ("entrada_max", float(ent_c)),
                 ("credito_desejado", float(cred_c)),
-                ("folga", folga_c / 100), ("max_cartas", int(max_c)),
+                ("folga", folga_c / 100), ("folga_entrada", folga_e / 100),
+                ("max_cartas", int(max_c)),
                 ("administradoras", tuple(adm_c) or None), ("criterio", CRITERIOS[crit_c]),
             )
             ss.pop("msg_comp", None)
@@ -364,15 +371,20 @@ with aba_comp:
         res = buscar_composicoes(df, origem, params)
         if res.empty:
             st.info("Nenhuma carta ou junção atende a esses critérios. Experimente aumentar a "
-                    "entrada, a folga de crédito ou o número máximo de cartas.")
+                    "entrada, as folgas de crédito e de entrada ou o número máximo de cartas.")
         else:
+            res["transferencia"] = res["ids"].map(
+                lambda ids: transferencia(df.loc[list(ids), "transferencia_valor"]))
             res["excedente"] = res["credito"] - p["credito_desejado"] # type: ignore
+            res["acima_entrada"] = (res["entrada"] - p["entrada_max"]).clip(lower=0) # type: ignore
             n1 = int((res["n_cartas"] == 1).sum())
             st.success(f"{len(res)} opções encontradas — {n1} com carta única e "
                        f"{len(res) - n1} com junção de cartas. Clique numa linha para ver as cartas.")
             mostrar = ["opcao", "administradora", "prefixo", "n_cartas", "codigos", "credito",
                        "excedente", "entrada", "pct_entrada", "parcela", "prazo",
-                       "saldo_devedor", "transferencia", "custo_credito"]
+                       "saldo_devedor", "transferencia"]
+            if p.get("folga_entrada"):  # só faz sentido quando a entrada pode ser ultrapassada
+                mostrar.insert(mostrar.index("pct_entrada"), "acima_entrada")
             cfg = {
                 "opcao": st.column_config.NumberColumn("Opção", width="small"),
                 "administradora": "Administradora",
@@ -382,14 +394,14 @@ with aba_comp:
                 "credito": st.column_config.NumberColumn("Crédito total", format="R$ %.2f"),
                 "excedente": st.column_config.NumberColumn("Acima do desejado", format="R$ %.2f"),
                 "entrada": st.column_config.NumberColumn("Entrada total", format="R$ %.2f"),
+                "acima_entrada": st.column_config.NumberColumn(
+                    "Acima da entrada", format="R$ %.2f",
+                    help="Quanto a entrada total passa da entrada disponível informada."),
                 "pct_entrada": st.column_config.NumberColumn("% entrada", format="percent"),
                 "parcela": st.column_config.NumberColumn("Parcela total", format="R$ %.2f"),
                 "prazo": st.column_config.TextColumn("Prazo (meses)"),
                 "saldo_devedor": st.column_config.NumberColumn("Saldo devedor", format="R$ %.2f"),
-                "transferencia": st.column_config.NumberColumn("Transferência", format="R$ %.2f"),
-                "custo_credito": st.column_config.NumberColumn(
-                    "Custo / crédito", format="%.3f",
-                    help="(Entrada + saldo devedor + transferência) ÷ crédito. Quanto menor, melhor."),
+                "transferencia": st.column_config.TextColumn("Transferência"),
             }
             evento = st.dataframe(
                 res[mostrar], column_config=cfg, hide_index=True, width="stretch", height=420,
@@ -406,7 +418,7 @@ with aba_comp:
                 st.dataframe(df.loc[ids, COLS_TABELA], column_config=CONFIG_COLS,
                              hide_index=True, width="stretch")
                 if opc["transf_a_consultar"]:
-                    st.caption("⚠️ Há carta com taxa de transferência a consultar (não somada).")
+                    st.caption("⚠️ Há carta com taxa de transferência a confirmar (não incluída nos valores).")
                 b1, b2, _ = st.columns([1, 1, 2])
                 b1.button("➕ Adicionar à proposta", type="primary", width="stretch",
                           on_click=adicionar_opcao, args=(ids, False))

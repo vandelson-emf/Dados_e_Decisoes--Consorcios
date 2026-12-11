@@ -5,7 +5,7 @@ crédito desejado sem ultrapassar a entrada disponível do cliente.
 
 Regras:
 - Soma dos créditos entre o valor desejado e o valor desejado + folga (%).
-- Soma das entradas <= entrada disponível.
+- Soma das entradas <= entrada disponível + folga de entrada (%; padrão 0 = teto rígido).
 - Cartas sem prefixo no código só entram como opção isolada (não dá para garantir a junção).
 """
 from __future__ import annotations
@@ -58,6 +58,7 @@ def compor_cartas(
     entrada_max: float,
     credito_desejado: float,
     folga: float = 0.10,
+    folga_entrada: float = 0.0,
     max_cartas: int = 3,
     administradoras: list[str] | None = None,
     criterio: str = "pct_entrada",
@@ -72,6 +73,7 @@ def compor_cartas(
           entrada), para manter a busca rápida mesmo em grupos com centenas de cartas.
     """
     cmin, cmax = credito_desejado, credito_desejado * (1 + folga)
+    entrada_max = entrada_max * (1 + folga_entrada)  # teto efetivo da soma das entradas
 
     d = df[(df["segmento"] == segmento) & df["entrada"].notna() & df["credito"].notna()]
     if administradoras:

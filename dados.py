@@ -8,8 +8,8 @@ Correções em relação à versão anterior:
 - Arquivos temporários do Excel ("~$...") e arquivos que não são planilhas são ignorados.
 - O cabeçalho é localizado automaticamente, mesmo que existam linhas de título acima dele.
 - Linhas vazias (que só têm "CONSULTAR" na coluna TRANSFERENCIA) são removidas.
-- A coluna TRANSFERENCIA mistura números e textos: ela é separada em valor numérico +
-  texto, o que evita o erro do Streamlit/pyarrow ao exibir colunas de tipo misto.
+- A coluna TRANSFERENCIA mistura números e textos ("CONSULTAR"): só o valor numérico é
+  guardado; ausente = "A confirmar" na tela e no PDF (função pdf_proposta.transferencia).
 - Nomes de administradoras são padronizados (espaços extras, "BB" x "BANCO DO BRASIL").
 
 Formato atual (dez/2026): uma única coluna de Entrada / % Entrada, já com a comissão
@@ -203,11 +203,8 @@ def ler_planilha(caminho) -> pd.DataFrame:
     for col in ["credito", "entrada", "pct_entrada", "prazo", "parcela", "saldo_devedor"]:
         df[col] = _numero(df[col])
 
-    # Transferência: número quando houver, senão o texto (ex.: "CONSULTAR")
-    transf_txt = df["transferencia"].astype("string").str.strip()
+    # Transferência: só o número; textos como "CONSULTAR" viram NaN (= "A confirmar")
     df["transferencia_valor"] = _numero(df["transferencia"])
-    df["transferencia_texto"] = transf_txt.where(df["transferencia_valor"].isna(), pd.NA)
-    df["transferencia_texto"] = df["transferencia_texto"].str.capitalize().fillna("A consultar")
     df = df.drop(columns="transferencia")
 
     # Remove linhas sem carta (a planilha tem ~1.000 linhas só com "CONSULTAR")

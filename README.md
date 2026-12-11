@@ -33,7 +33,7 @@ Colunas esperadas (o cabeçalho é localizado automaticamente):
 Informe o segmento, o crédito desejado e a entrada disponível. O app lista cartas isoladas e
 junções de até 4 cartas **da mesma administradora e do mesmo prefixo de código**, com:
 - soma de crédito entre o valor desejado e o desejado + folga (padrão 10%);
-- soma das entradas dentro da entrada disponível.
+- soma das entradas dentro da entrada disponível + folga de entrada (padrão 0%, ou seja, sem ultrapassar).
 Clique numa opção para ver as cartas e use **➕ Adicionar à proposta**; o PDF é gerado na aba
 **📄 Proposta (PDF)**. Para manter a busca rápida, em cada administradora+prefixo são combinadas
 as 60 cartas com menor % de entrada.
