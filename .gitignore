@@ -12,6 +12,7 @@ planilhas/*.xlsx
 planilhas/*.xlsm
 *.xlsx
 *.xlsm
+*.txt
 ~$*
 
 # PDFs gerados

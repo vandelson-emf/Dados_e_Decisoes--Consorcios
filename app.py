@@ -46,7 +46,7 @@ st.set_page_config(page_title="Cartas Contempladas", page_icon="📄", layout="w
 
 # --------------------------------------------------------------------------- #
 # Estado da sessão
-#   sel    -> conjunto de IDs (linha do Excel) das cartas escolhidas
+#   sel    -> conjunto de IDs (Código) das cartas escolhidas
 #   grupos -> lista de opções (listas de IDs) adicionadas pela aba Composição;
 #             cada uma sai em tabela própria no PDF. Cartas em `sel` que não estão
 #             em nenhuma opção formam o bloco "Outras cartas selecionadas".
@@ -124,7 +124,13 @@ if df is None:
     st.info("Informe a pasta das planilhas ou envie um arquivo na barra lateral.")
     st.stop()
 
-# Trocou de planilha: a seleção anterior não vale mais (os IDs são as linhas do Excel)
+# Mesmo código na mesma administradora: as cartas são distintas, mas o código não as diferencia
+repetidos = sorted(df.loc[df["codigo_repetido"], "codigo"].unique())
+if repetidos:
+    st.sidebar.warning(f"Código(s) repetido(s) na mesma administradora: {', '.join(repetidos)}. "
+                       "Confira crédito e entrada para diferenciar as cartas.")
+
+# Trocou de planilha: a seleção anterior não vale mais (valores podem ter mudado)
 if ss.origem != origem:
     ss.origem = origem
     ss.sel = set()
@@ -153,10 +159,6 @@ def grupos_proposta() -> list[tuple[str, list]]:
 with st.sidebar:
     st.header("Filtros")
     st.caption("Valem para a aba 📋 Cartas disponíveis.")
-    op_entrada = st.radio("Opção de entrada exibida", [3, 4, 5], index=2, horizontal=True,
-                          format_func=lambda n: f"{n}%")
-    col_ent, col_pct = f"entrada_{op_entrada}", f"pct_entrada_{op_entrada}"
-
     segmentos = sorted(df["segmento"].dropna().unique())
     f_seg = st.multiselect("Segmento", segmentos, placeholder="Todos")
 
@@ -187,15 +189,15 @@ if cred_min:
 if cred_max:
     filtro &= df["credito"] <= cred_max
 if ent_max:
-    filtro &= df[col_ent] <= ent_max
+    filtro &= df["entrada"] <= ent_max
 if parc_max:
     filtro &= df["parcela"] <= parc_max
 if prazo_max:
     filtro &= df["prazo"].fillna(0) <= prazo_max
 if pct_max:
-    filtro &= df[col_pct] <= pct_max / 100
+    filtro &= df["pct_entrada"] <= pct_max / 100
 
-col_ordem = {"Crédito": "credito", "Entrada": col_ent, "% de entrada": col_pct,
+col_ordem = {"Crédito": "credito", "Entrada": "entrada", "% de entrada": "pct_entrada",
              "Parcela": "parcela", "Prazo": "prazo"}[ordenar]
 filtrado = df[filtro].sort_values([col_ordem, "credito"])
 
@@ -210,25 +212,23 @@ m1, m2, m3, m4 = st.columns(4)
 m1.metric("Cartas no filtro", f"{len(filtrado):,}".replace(",", "."))
 m2.metric("Selecionadas p/ proposta", len(sel_df))
 m3.metric("Crédito selecionado", brl(sel_df["credito"].sum()) if len(sel_df) else "-")
-m4.metric(f"Entrada selecionada ({op_entrada}%)", brl(sel_df[col_ent].sum()) if len(sel_df) else "-")
+m4.metric("Entrada selecionada", brl(sel_df["entrada"].sum()) if len(sel_df) else "-")
 
-COLS_TABELA = ["Linha", "codigo", "segmento", "administradora", "credito", col_ent, col_pct,
+COLS_TABELA = ["codigo", "segmento", "administradora", "credito", "entrada", "pct_entrada",
                "prazo", "parcela", "saldo_devedor", "transferencia_valor"]
 CONFIG_COLS = {
     "Selecionar": st.column_config.CheckboxColumn("✔", width="small"),
-    "codigo": st.column_config.TextColumn("Código", width="small"),
+    "codigo": st.column_config.TextColumn("Código", help="Identifica a carta"),
     "segmento": st.column_config.TextColumn("Segmento"),
     "administradora": st.column_config.TextColumn("Administradora"),
     "credito": st.column_config.NumberColumn("Crédito", format="R$ %.2f"),
-    col_ent: st.column_config.NumberColumn(f"Entrada ({op_entrada}%)", format="R$ %.2f"),
-    col_pct: st.column_config.NumberColumn("% entrada", format="percent"),
+    "entrada": st.column_config.NumberColumn("Entrada", format="R$ %.2f"),
+    "pct_entrada": st.column_config.NumberColumn("% entrada", format="percent"),
     "prazo": st.column_config.NumberColumn("Prazo", format="%d"),
     "parcela": st.column_config.NumberColumn("Parcela", format="R$ %.2f"),
     "saldo_devedor": st.column_config.NumberColumn("Saldo devedor", format="R$ %.2f"),
     "transferencia_valor": st.column_config.NumberColumn("Transferência", format="R$ %.2f",
                                                          help="Vazio = a consultar"),
-    "Linha": st.column_config.NumberColumn("Linha", format="%d", width="small",
-                                           help="Nº da linha na planilha base"),
 }
 
 # Rótulos fixos: se o texto da aba mudar, o Streamlit volta para a primeira aba.
@@ -296,11 +296,11 @@ def buscar_composicoes(_df, origem_, params: tuple) -> pd.DataFrame:
 
 def adicionar_opcao(ids, substituir=False):
     ids = list(ids)
-    linhas = ", ".join(map(str, ids))
+    codigos = ", ".join(df.loc[ids, "codigo"])
     if substituir:
         ss.sel = set(ids)
         ss.grupos = [ids]
-        ss.msg_comp = f"Proposta substituída pelas cartas das linhas {linhas}."
+        ss.msg_comp = f"Proposta substituída pelas cartas {codigos}."
     else:
         ss.sel |= set(ids)
         ja = next((k for k, g in enumerate(ss.grupos, 1) if set(g) == set(ids)), None)
@@ -308,7 +308,7 @@ def adicionar_opcao(ids, substituir=False):
             ss.msg_comp = f"Essas cartas já estão na proposta como Opção {ja}."
         else:
             ss.grupos.append(ids)
-            ss.msg_comp = f"Cartas das linhas {linhas} adicionadas como Opção {len(ss.grupos)}."
+            ss.msg_comp = f"Cartas {codigos} adicionadas como Opção {len(ss.grupos)}."
     ss.msg_comp += " Veja a aba 📄 Proposta (PDF)."
     _bump()
 
@@ -322,7 +322,8 @@ def remover_grupo(k):
 
 with aba_comp:
     st.markdown("Informe o que o cliente procura. O app busca **cartas isoladas** e "
-                "**junções de cartas da mesma administradora e do mesmo código** cuja soma "
+                "**junções de cartas da mesma administradora e do mesmo prefixo de código** "
+                "(ex.: WB, CV) cuja soma "
                 "de crédito cubra o valor desejado sem ultrapassar a entrada disponível.")
     c0, c00 = st.columns([1, 2])
     seg_c = c0.selectbox("Segmento", segmentos, key="seg_c")
@@ -335,9 +336,7 @@ with aba_comp:
                                 format="%.2f", value=float(ss.get("ent_c_ult", 0.0)))
         cred_c = c3.number_input("Crédito desejado (R$)", min_value=0.0, step=10_000.0,
                                  format="%.2f", value=float(ss.get("cred_c_ult", 0.0)))
-        c4, c5, c6, c7 = st.columns(4)
-        op_c = c4.radio("Opção de entrada", [3, 4, 5], horizontal=True,
-                        index=[3, 4, 5].index(op_entrada), format_func=lambda n: f"{n}%")
+        c5, c6, c7 = st.columns(3)
         folga_c = c5.number_input("Crédito a mais aceito (%)", min_value=0, max_value=100,
                                   value=10, step=5,
                                   help="Ex.: 10% → aceita somas entre o valor desejado e 10% acima.")
@@ -353,7 +352,7 @@ with aba_comp:
             ss.ent_c_ult, ss.cred_c_ult = ent_c, cred_c
             ss.comp_params = (
                 ("segmento", seg_c), ("entrada_max", float(ent_c)),
-                ("credito_desejado", float(cred_c)), ("op_entrada", int(op_c)),
+                ("credito_desejado", float(cred_c)),
                 ("folga", folga_c / 100), ("max_cartas", int(max_c)),
                 ("administradoras", tuple(adm_c) or None), ("criterio", CRITERIOS[crit_c]),
             )
@@ -371,18 +370,18 @@ with aba_comp:
             n1 = int((res["n_cartas"] == 1).sum())
             st.success(f"{len(res)} opções encontradas — {n1} com carta única e "
                        f"{len(res) - n1} com junção de cartas. Clique numa linha para ver as cartas.")
-            mostrar = ["opcao", "administradora", "codigo", "n_cartas", "linhas", "credito",
+            mostrar = ["opcao", "administradora", "prefixo", "n_cartas", "codigos", "credito",
                        "excedente", "entrada", "pct_entrada", "parcela", "prazo",
                        "saldo_devedor", "transferencia", "custo_credito"]
             cfg = {
                 "opcao": st.column_config.NumberColumn("Opção", width="small"),
                 "administradora": "Administradora",
-                "codigo": st.column_config.TextColumn("Código", width="small"),
+                "prefixo": st.column_config.TextColumn("Prefixo", width="small"),
                 "n_cartas": st.column_config.NumberColumn("Cartas", width="small"),
-                "linhas": st.column_config.TextColumn("Linhas na planilha"),
+                "codigos": st.column_config.TextColumn("Códigos"),
                 "credito": st.column_config.NumberColumn("Crédito total", format="R$ %.2f"),
                 "excedente": st.column_config.NumberColumn("Acima do desejado", format="R$ %.2f"),
-                "entrada": st.column_config.NumberColumn(f"Entrada ({p['op_entrada']}%)", format="R$ %.2f"),
+                "entrada": st.column_config.NumberColumn("Entrada total", format="R$ %.2f"),
                 "pct_entrada": st.column_config.NumberColumn("% entrada", format="percent"),
                 "parcela": st.column_config.NumberColumn("Parcela total", format="R$ %.2f"),
                 "prazo": st.column_config.TextColumn("Prazo (meses)"),
@@ -401,16 +400,11 @@ with aba_comp:
             if linhas_sel:
                 opc = res.iloc[linhas_sel[0]]
                 ids = list(opc["ids"])
-                st.markdown(f"**Opção {opc['opcao']}** — {opc['administradora']} / código "
-                            f"{opc['codigo']} — {opc['n_cartas']} carta(s)")
-                det = df.loc[ids, [c for c in COLS_TABELA if c not in (col_ent, col_pct)]
-                             + [f"entrada_{p['op_entrada']}", f"pct_entrada_{p['op_entrada']}"]]
-                cfg_det = dict(CONFIG_COLS)
-                cfg_det[f"entrada_{p['op_entrada']}"] = st.column_config.NumberColumn(
-                    f"Entrada ({p['op_entrada']}%)", format="R$ %.2f")
-                cfg_det[f"pct_entrada_{p['op_entrada']}"] = st.column_config.NumberColumn(
-                    "% entrada", format="percent")
-                st.dataframe(det, column_config=cfg_det, hide_index=True, width="stretch")
+                st.markdown(f"**Opção {opc['opcao']}** — {opc['administradora']}"
+                            + (f" / prefixo {opc['prefixo']}" if opc["prefixo"] else "")
+                            + f" — {opc['n_cartas']} carta(s)")
+                st.dataframe(df.loc[ids, COLS_TABELA], column_config=CONFIG_COLS,
+                             hide_index=True, width="stretch")
                 if opc["transf_a_consultar"]:
                     st.caption("⚠️ Há carta com taxa de transferência a consultar (não somada).")
                 b1, b2, _ = st.columns([1, 1, 2])
@@ -449,7 +443,7 @@ with aba_prop:
                 bloco = df.loc[ids]
                 h1.markdown(f"**{tit or 'Cartas selecionadas'}** — {len(ids)} carta(s) • "
                             f"crédito {brl(bloco['credito'].sum())} • "
-                            f"entrada ({op_entrada}%) {brl(bloco[col_ent].sum())}")
+                            f"entrada {brl(bloco['entrada'].sum())}")
                 if eh_grupo:
                     h2.button("🗑️ Remover opção", key=f"rm_g_{ss.versao}_{k}", width="stretch",
                               on_click=remover_grupo, args=(k,))
@@ -484,36 +478,26 @@ with aba_prop:
             consultor = c2.text_input("Consultor / empresa", value=CONSULTOR_PADRAO)
             contato = c3.text_input("Contato (telefone / e-mail)", value=CONTATO_PADRAO)
 
-            c4, c5 = st.columns([2, 1])
-            opcoes = c4.multiselect("Opções de entrada no PDF", [3, 4, 5], default=[op_entrada],
-                                    format_func=lambda n: f"{n}%",
-                                    help="Escolha mais de uma para o cliente comparar.")
+            c5, c6, c7, c8 = st.columns([1.2, 1, 1, 1], vertical_alignment="bottom")
             validade = c5.number_input("Validade (dias)", min_value=1, max_value=30, value=2)
-
-            c6, c7, c8, c9 = st.columns(4)
             mostrar_saldo = c6.checkbox("Saldo devedor", value=True)
             mostrar_transf = c7.checkbox("Transferência", value=True)
             mostrar_total = c8.checkbox("Linha de total", value=True)
-            mostrar_codigo = c9.checkbox("Código interno", value=False,
-                                         help="Normalmente não é enviado ao cliente.")
             obs = st.text_area("Observações para o cliente (opcional)", height=80)
 
-            if not opcoes:
-                st.warning("Escolha ao menos uma opção de entrada.")
-            else:
-                dados_pdf = DadosProposta(
-                    cliente=cliente.strip(), consultor=consultor.strip() or "Dados e Decisões",
-                    contato=contato.strip(), opcoes_entrada=opcoes, mostrar_codigo=mostrar_codigo,
-                    mostrar_saldo=mostrar_saldo, mostrar_transferencia=mostrar_transf,
-                    mostrar_total=mostrar_total, validade_dias=int(validade), observacoes=obs,
-                    logo=LOGO, referencia=origem, # type: ignore
+            dados_pdf = DadosProposta(
+                cliente=cliente.strip(), consultor=consultor.strip() or "Dados e Decisões",
+                contato=contato.strip(),
+                mostrar_saldo=mostrar_saldo, mostrar_transferencia=mostrar_transf,
+                mostrar_total=mostrar_total, validade_dias=int(validade), observacoes=obs,
+                logo=LOGO, referencia=origem, # type: ignore
+            )
+            try:
+                pdf = gerar_pdf([(t, df.loc[ids]) for t, ids in grupos], dados_pdf)
+                slug = re.sub(r"[^\w\-]+", "_", cliente.strip(), flags=re.UNICODE).strip("_") or "cliente"
+                st.download_button(
+                    "📥 Baixar PDF da proposta", data=pdf, mime="application/pdf", type="primary",
+                    file_name=f"Proposta_{slug}_{date.today():%Y-%m-%d}.pdf", width="stretch",
                 )
-                try:
-                    pdf = gerar_pdf([(t, df.loc[ids]) for t, ids in grupos], dados_pdf)
-                    slug = re.sub(r"[^\w\-]+", "_", cliente.strip(), flags=re.UNICODE).strip("_") or "cliente"
-                    st.download_button(
-                        "📥 Baixar PDF da proposta", data=pdf, mime="application/pdf", type="primary",
-                        file_name=f"Proposta_{slug}_{date.today():%Y-%m-%d}.pdf", width="stretch",
-                    )
-                except Exception as e:
-                    st.error(f"Erro ao gerar o PDF: {e}")
+            except Exception as e:
+                st.error(f"Erro ao gerar o PDF: {e}")

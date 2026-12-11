@@ -21,13 +21,21 @@ streamlit run app.py
 - Filtre, marque as cartas (a seleção é mantida ao trocar os filtros), revise em
   "Cartas selecionadas", preencha os dados do cliente e clique em **📥 Baixar PDF da proposta**.
 
+## Formato da planilha
+Colunas esperadas (o cabeçalho é localizado automaticamente):
+`Código | Seg. | Admin. | Crédito | Entrada | % Entrada | Prazo | Parcela | S. Devedor | Transf.`
+- **Entrada** e **% Entrada** já vêm com a comissão padrão aplicada (uma única opção de entrada).
+- **% Entrada** pode vir em pontos percentuais (46,91) — o app converte.
+- **Código** identifica a carta em todo o app e no PDF (ex.: `WB-201490`); o prefixo antes do hífen (`WB`) é usado nas junções.
+  Códigos repetidos em administradoras diferentes são tratados como cartas distintas. Se o mesmo código se repetir na mesma administradora, o app avisa na barra lateral.
+
 ## Aba "Composição de cartas"
-Informe o segmento, a entrada disponível e o crédito desejado. O app lista cartas isoladas e
-junções de até 4 cartas **da mesma administradora e do mesmo código**, com:
+Informe o segmento, o crédito desejado e a entrada disponível. O app lista cartas isoladas e
+junções de até 4 cartas **da mesma administradora e do mesmo prefixo de código**, com:
 - soma de crédito entre o valor desejado e o desejado + folga (padrão 10%);
-- soma das entradas (opção 3%, 4% ou 5%) dentro da entrada disponível.
+- soma das entradas dentro da entrada disponível.
 Clique numa opção para ver as cartas e use **➕ Adicionar à proposta**; o PDF é gerado na aba
-**📄 Proposta (PDF)**. Para manter a busca rápida, em cada administradora+código são combinadas
+**📄 Proposta (PDF)**. Para manter a busca rápida, em cada administradora+prefixo são combinadas
 as 60 cartas com menor % de entrada.
 
 ## Arquivos

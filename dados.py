@@ -11,6 +11,15 @@ Correções em relação à versão anterior:
 - A coluna TRANSFERENCIA mistura números e textos: ela é separada em valor numérico +
   texto, o que evita o erro do Streamlit/pyarrow ao exibir colunas de tipo misto.
 - Nomes de administradoras são padronizados (espaços extras, "BB" x "BANCO DO BRASIL").
+
+Formato atual (dez/2026): uma única coluna de Entrada / % Entrada, já com a comissão
+padrão aplicada (antes havia colunas para 3%, 4% e 5%). O "% Entrada" vem em pontos
+percentuais (46,91) e é convertido para fração (0,4691). O Código identifica a carta;
+o prefixo dele (WB, CV, FG...) é guardado em "prefixo" e usado nas junções.
+
+A carta é identificada pelo Código, e não pelo nº da linha do Excel. O Código aparece
+sempre como está na planilha; o índice do DataFrame ("id", interno, nunca exibido) é o
+próprio Código ou, se ele se repetir (em administradoras distintas), "Código|Administradora".
 """
 from __future__ import annotations
 
@@ -27,22 +36,18 @@ EXTENSOES = {".xlsx", ".xlsm"}
 
 # Nome interno -> possíveis nomes na planilha (sem acento, maiúsculo)
 COLUNAS = {
-    "codigo": ["CODIGO", "COD"],
-    "segmento": ["SEGMENTO", "TIPO"],
-    "administradora": ["ADMINISTRADORA", "ADM"],
+    "codigo": ["CODIGO", "COD", "COD."],
+    "segmento": ["SEGMENTO", "SEG.", "SEG", "TIPO"],
+    "administradora": ["ADMINISTRADORA", "ADMIN.", "ADMIN", "ADM", "ADM."],
     "credito": ["CREDITO", "VALOR DO CREDITO", "CARTA"],
-    "entrada_3": ["ENTRADA 3%"],
-    "pct_entrada_3": ["% ENTRADA 3%"],
-    "entrada_4": ["ENTRADA 4%"],
-    "pct_entrada_4": ["% ENTRADA 4%"],
-    "entrada_5": ["ENTRADA 5%"],
-    "pct_entrada_5": ["% ENTRADA 5%"],
+    "entrada": ["ENTRADA", "VALOR DA ENTRADA"],
+    "pct_entrada": ["% ENTRADA", "% DA ENTRADA", "PERCENTUAL DE ENTRADA"],
     "prazo": ["PRAZO", "PARCELAS RESTANTES"],
     "parcela": ["PARCELA", "VALOR DA PARCELA"],
-    "saldo_devedor": ["SALDO DEVEDOR", "SALDO"],
-    "transferencia": ["TRANSFERENCIA", "TAXA DE TRANSFERENCIA"],
+    "saldo_devedor": ["SALDO DEVEDOR", "S. DEVEDOR", "S.DEVEDOR", "SALDO"],
+    "transferencia": ["TRANSFERENCIA", "TRANSF.", "TRANSF", "TAXA DE TRANSFERENCIA"],
 }
-OBRIGATORIAS = ["segmento", "administradora", "credito", "prazo", "parcela"]
+OBRIGATORIAS = ["codigo", "segmento", "administradora", "credito", "entrada", "prazo", "parcela"]
 
 ALIASES_ADMINISTRADORA = {
     "BB": "BANCO DO BRASIL",
@@ -50,6 +55,7 @@ ALIASES_ADMINISTRADORA = {
     "TRADICAO": "TRADIÇÃO",
     "UNIAO CATARINENSE": "UNIÃO CATARINENSE",
     "TRIANGULO": "TRIÂNGULO",
+    "UNSIFISA": "UNIFISA",
 }
 
 
@@ -177,13 +183,9 @@ def ler_planilha(caminho) -> pd.DataFrame:
     linha_cab = _achar_linha_cabecalho(bruto)
     df = bruto.iloc[linha_cab + 1 :].reset_index(drop=True)
     df.columns = bruto.iloc[linha_cab].tolist()
-    # "Linha" = nº da linha na planilha base, para identificar a cota.
-    # O índice do DataFrame começa em 0 e há o cabeçalho, logo Linha = índice + 2.
-    # (Se houver linhas de título acima do cabeçalho, elas também são somadas.)
-    df["Linha"] = df.index + 2 + linha_cab
 
     mapa = _mapear_colunas(df.columns)
-    df = df[list(mapa.keys()) + ["Linha"]].rename(columns=mapa)
+    df = df[list(mapa.keys())].rename(columns=mapa)
 
     # Garante que todas as colunas existam
     for interno in COLUNAS:
@@ -198,8 +200,7 @@ def ler_planilha(caminho) -> pd.DataFrame:
     df["administradora"] = df["administradora"].replace(ALIASES_ADMINISTRADORA)
 
     # Números
-    for col in ["credito", "entrada_3", "pct_entrada_3", "entrada_4", "pct_entrada_4",
-                "entrada_5", "pct_entrada_5", "prazo", "parcela", "saldo_devedor"]:
+    for col in ["credito", "entrada", "pct_entrada", "prazo", "parcela", "saldo_devedor"]:
         df[col] = _numero(df[col])
 
     # Transferência: número quando houver, senão o texto (ex.: "CONSULTAR")
@@ -212,17 +213,26 @@ def ler_planilha(caminho) -> pd.DataFrame:
     # Remove linhas sem carta (a planilha tem ~1.000 linhas só com "CONSULTAR")
     df = df[df["credito"].notna() & (df["credito"] > 0) & df["segmento"].notna()]
 
-    # % de entrada: recalcula se estiver vazia
-    for n in (3, 4, 5):
-        faltando = df[f"pct_entrada_{n}"].isna() & df[f"entrada_{n}"].notna()
-        df.loc[faltando, f"pct_entrada_{n}"] = df.loc[faltando, f"entrada_{n}"] / df.loc[faltando, "credito"]
+    # % de entrada: a planilha traz em pontos percentuais (46,91); o app usa fração (0,4691).
+    # Textos com "%" já foram divididos por 100 em _numero; aqui trata os números puros.
+    if df["pct_entrada"].median(skipna=True) > 1.5:
+        df["pct_entrada"] = df["pct_entrada"] / 100
+    faltando = df["pct_entrada"].isna() & df["entrada"].notna()
+    df.loc[faltando, "pct_entrada"] = df.loc[faltando, "entrada"] / df.loc[faltando, "credito"]
 
     df["prazo"] = df["prazo"].round().astype("Int64")
     df["administradora"] = df["administradora"].fillna("NÃO INFORMADA")
-    df["codigo"] = df["codigo"].fillna("")
+    # Prefixo do código (ex.: "WB" em "WB-201490"): define quais cartas podem ser juntadas
+    df["prefixo"] = df["codigo"].str.extract(r"^([A-Z0-9]+)-", expand=False).fillna("")
 
-    # ID estável dentro do arquivo: a linha da planilha base
-    df["Linha"] = df["Linha"].astype(int)
-    df["id"] = df["Linha"]
-    df = df.set_index("id", drop=False).sort_values(["segmento", "credito"])
-    return df
+    # ID interno (nunca exibido): o Código; se ele se repetir, "Código|Administradora".
+    # Se ainda assim repetir (mesmo código na mesma administradora), ganha "#2", "#3"...
+    # e a carta é marcada em "codigo_repetido" para o app avisar.
+    df["codigo"] = df["codigo"].fillna("SEM CÓDIGO").astype(str)
+    ids = df["codigo"].where(~df["codigo"].duplicated(keep=False),
+                             df["codigo"] + "|" + df["administradora"])
+    df["codigo_repetido"] = ids.duplicated(keep=False)
+    ocorrencia = ids.groupby(ids).cumcount()
+    ids = ids.where(ocorrencia == 0, ids + "#" + (ocorrencia + 1).astype(str))
+    df.index = pd.Index(ids, name="id")
+    return df.sort_values(["segmento", "credito"])

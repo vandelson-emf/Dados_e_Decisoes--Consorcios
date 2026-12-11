@@ -7,7 +7,7 @@ em memória, pronto para o botão de download do Streamlit.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -44,8 +44,6 @@ class DadosProposta:
     cliente: str = ""
     consultor: str = "Dados e Decisões"
     contato: str = ""
-    opcoes_entrada: list[int] = field(default_factory=lambda: [5])  # 3, 4 e/ou 5
-    mostrar_codigo: bool = False
     mostrar_saldo: bool = True
     mostrar_transferencia: bool = True
     mostrar_total: bool = True
@@ -133,39 +131,30 @@ def gerar_pdf(cartas: pd.DataFrame | list[Grupo], p: DadosProposta) -> bytes:
     els.append(Spacer(1, 4 * mm))
 
     # ---- Colunas (iguais para todas as opções)
-    larga = len(p.opcoes_entrada) > 1 or p.mostrar_codigo
-    colunas = [("Nº", "n", 9, "c")]
-    if p.mostrar_codigo:
-        colunas.append(("Cód", "codigo", 12, "c"))
-    colunas += [("Segmento", "segmento", 20, "l"), ("Administradora", "administradora", 32, "l"),
-                ("Crédito", "credito", 26, "r")]
-    for n in sorted(p.opcoes_entrada):
-        if len(p.opcoes_entrada) == 1:
-            colunas += [("Entrada", f"entrada_{n}", 26, "r"), ("% do crédito", f"pct_entrada_{n}", 16, "r")]
-        else:
-            colunas += [(f"Entrada {n}%", f"entrada_{n}", 26, "r"), ("% créd", f"pct_entrada_{n}", 15, "r")]
-    colunas += [("Prazo", "prazo", 13, "r"), ("Parcela", "parcela", 22, "r")]
+    colunas = [("Código", "codigo", 17, "c"),
+                ("Segmento", "segmento", 20, "l"), ("Administradora", "administradora", 32, "l"),
+                ("Crédito", "credito", 26, "r"),
+                ("Entrada", "entrada", 26, "r"), ("% do crédito", "pct_entrada", 16, "r"),
+                ("Prazo", "prazo", 13, "r"), ("Parcela", "parcela", 22, "r")]
     if p.mostrar_saldo:
         colunas.append(("Saldo devedor", "saldo_devedor", 26, "r"))
     if p.mostrar_transferencia:
-        colunas.append(("Transf." if larga else "Transferência", "transferencia", 22, "r"))
+        colunas.append(("Transferência", "transferencia", 22, "r"))
 
     largura_util = doc.width
     soma = sum(c[2] for c in colunas)
     larguras = [largura_util * c[2] / soma for c in colunas]
 
     def celula(chave, linha):
-        if chave == "n":  # nº da linha na planilha base (identifica a cota)
-            return str(int(linha["Linha"]))
         if chave == "transferencia":
             v = linha.get("transferencia_valor")
             return brl(v) if pd.notna(v) else str(linha.get("transferencia_texto") or "A consultar")
         v = linha.get(chave)
-        if chave.startswith("pct_"):
+        if chave == "pct_entrada":
             return pct(v)
         if chave == "prazo":
             return "-" if pd.isna(v) else f"{int(v)}x"
-        if chave in ("credito", "parcela", "saldo_devedor") or chave.startswith("entrada_"):
+        if chave in ("credito", "entrada", "parcela", "saldo_devedor"):
             return brl(v)
         return "" if v is None or (not isinstance(v, str) and pd.isna(v)) else str(v)
 
@@ -194,14 +183,13 @@ def gerar_pdf(cartas: pd.DataFrame | list[Grupo], p: DadosProposta) -> bytes:
         if p.mostrar_total and len(ordenadas) > 1:
             total = ["Total"] + [""] * (len(colunas) - 1)
             for j, c in enumerate(colunas):
-                if c[1] in ("credito", "parcela", "saldo_devedor") or c[1].startswith("entrada_"):
+                if c[1] in ("credito", "entrada", "parcela", "saldo_devedor"):
                     total[j] = brl(ordenadas[c[1]].sum())
                 elif c[1] == "transferencia":
                     vals = ordenadas["transferencia_valor"]
                     total[j] = brl(vals.sum()) + ("*" if vals.isna().any() else "")
-                elif c[1].startswith("pct_entrada_"):
-                    n = c[1].rsplit("_", 1)[1]
-                    total[j] = pct(ordenadas[f"entrada_{n}"].sum() / ordenadas["credito"].sum())
+                elif c[1] == "pct_entrada":
+                    total[j] = pct(ordenadas["entrada"].sum() / ordenadas["credito"].sum())
             dados.append(total)
             estilo += [("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
                        ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#D5DFEA")),
