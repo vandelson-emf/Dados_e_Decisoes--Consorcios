@@ -58,7 +58,8 @@ def _metricas(g: pd.DataFrame) -> dict:
 
 def _chave(m: dict, criterio: str) -> tuple:
     # menor é melhor; desempates: % entrada, nº de cartas, parcela
-    # (nas cartas novas a % de entrada é sempre 0 aqui e não desempata)
+    # (nas cartas novas a entrada é a mesma em todas as opções, então a % de entrada é
+    # entrada informada / crédito: desempata favorecendo as opções com mais crédito)
     return (m[criterio], m["pct_entrada"], m["n_cartas"], m["parcela"])
 
 
